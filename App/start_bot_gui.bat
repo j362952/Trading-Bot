@@ -5,7 +5,7 @@ where uv >nul 2>nul
 if errorlevel 1 (
     echo Das Programm "uv" fehlt. Bitte einmal in PowerShell ausfuehren:
     echo.
-    echo     winget install --id=astral-sh.uv -e
+    echo     winget install --id=astral-sh.uv -e --source winget
     echo.
     echo Danach PowerShell und dieses Fenster schliessen und neu starten.
     pause
