@@ -78,6 +78,20 @@ DEFAULT_SETTINGS: dict = {
 }
 
 
+# Keys, die WIR in die Umgebung gespiegelt haben (Name → Wert). Nötig, um
+# sie von echten Umgebungsvariablen des Nutzers zu unterscheiden.
+_exported: dict[str, str] = {}
+
+
+def write_text_atomic(file: Path, text: str) -> None:
+    """Erst in eine Nachbardatei schreiben, dann ersetzen — ein Absturz oder
+    paralleler Leser sieht nie eine halb geschriebene Datei."""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_name(f"{file.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, file)
+
+
 def load_settings(profile: str = "live") -> dict:
     settings = json.loads(json.dumps(DEFAULT_SETTINGS))  # tiefe Kopie
     file = PROFILE_FILES.get(profile, SETTINGS_FILE)
@@ -98,10 +112,8 @@ def load_settings(profile: str = "live") -> dict:
 
 
 def save_settings(settings: dict, profile: str = "live") -> None:
-    DATA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     file = PROFILE_FILES.get(profile, SETTINGS_FILE)
-    file.write_text(
-        json.dumps(settings, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_text_atomic(file, json.dumps(settings, indent=2, ensure_ascii=False))
     _export_keys_to_env(settings)
 
 
@@ -117,9 +129,12 @@ def get_api_key(name: str) -> str:
 def _export_keys_to_env(settings: dict) -> None:
     """Keys aus den Settings in die Umgebung spiegeln, damit auch Module,
     die nur Umgebungsvariablen lesen (z.B. der Tiingo-Kursprovider),
-    sie sehen. Bereits gesetzte Umgebungsvariablen gewinnen."""
+    sie sehen. Vom Nutzer gesetzte Umgebungsvariablen gewinnen; von uns
+    gespiegelte Werte werden aktualisiert, wenn der Key in der GUI wechselt."""
     for name in ("fmp", "tiingo", "fred", "anthropic"):
         env_name = f"{name.upper()}_API_KEY"
         value = str(settings.get(f"{name}_api_key", "")).strip()
-        if value and not os.environ.get(env_name):
+        current = os.environ.get(env_name)
+        if value and (not current or _exported.get(env_name) == current):
             os.environ[env_name] = value
+            _exported[env_name] = value

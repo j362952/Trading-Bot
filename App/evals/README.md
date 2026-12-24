@@ -49,6 +49,9 @@ that are not about the stock at all.
 
 ## Limitations
 
+- State who created and who corrected the labels. If Claude corrected some of them,
+  the comparison favors Claude: report the result on the original labels as well.
+
 - 200 headlines are a start: differences of a few percentage points are not
   reliable. More data → run `export` again and keep labeling.
 - A single labeler is a source of error; ideally a second person labels the same

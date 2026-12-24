@@ -102,7 +102,6 @@ _FMP_FIELDS = {
     "cash": ("balance", "cashAndCashEquivalents"),
     "current_assets": ("balance", "totalCurrentAssets"),
     "current_liabilities": ("balance", "totalCurrentLiabilities"),
-    "shares_outstanding": ("balance", "commonStock"),  # Fallback, s.u.
     "operating_cashflow": ("cashflow", "operatingCashFlow"),
     "capex": ("cashflow", "capitalExpenditure"),
     "free_cashflow": ("cashflow", "freeCashFlow"),
@@ -131,7 +130,10 @@ def _fmp_quarterly(symbol: str, key: str, limit: int = 60) -> pd.DataFrame:
     for field, (ep_key, col) in _FMP_FIELDS.items():
         if ep_key in frames and col in frames[ep_key]:
             out[field] = frames[ep_key][col]
-    # bessere Aktienzahl aus dem Income-Statement, falls vorhanden
+    if "eps" not in out and "epsDiluted" in frames.get("income", {}):  # Schreibweise /stable
+        out["eps"] = frames["income"]["epsDiluted"]
+    # Aktienzahl aus dem Income-Statement. Bewusst KEIN Rückgriff auf
+    # balance.commonStock: das ist ein Nennwert in Dollar, keine Stückzahl
     if "income" in frames and "weightedAverageShsOutDil" in frames["income"]:
         out["shares_outstanding"] = frames["income"]["weightedAverageShsOutDil"]
     return out.dropna(how="all")

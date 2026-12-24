@@ -43,7 +43,7 @@ class ClaudeClassifyTest(unittest.TestCase):
         self.assertEqual(usage["input_tokens"], 300)
         call = client.calls[0]
         self.assertEqual(call["tool_choice"]["name"], "record_sentiment")
-        self.assertEqual(call["temperature"], 0)
+        self.assertNotIn("temperature", call)             # lehnt das SDK ab
 
     def test_missing_ids_are_retried(self):
         client = FakeClient(drop_ids={1})

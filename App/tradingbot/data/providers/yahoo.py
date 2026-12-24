@@ -7,10 +7,11 @@ sauberste kostenlose Basis für Renditeberechnungen im Backtest.
 from __future__ import annotations
 
 import pandas as pd
-import yfinance as yf
 
 
 def fetch(symbol: str, start: str, end: str | None = None) -> pd.DataFrame:
+    import yfinance as yf
+
     df = yf.Ticker(symbol).history(start=start, end=end, auto_adjust=True)
     if df.empty:
         return pd.DataFrame()

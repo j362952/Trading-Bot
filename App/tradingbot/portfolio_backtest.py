@@ -119,6 +119,8 @@ def run_portfolio_backtest(
     strategy,
     risk: RiskConfig | None = None,
     sentiment: dict[str, pd.Series] | None = None,
+    sentiment_min: float = -0.2,
+    sentiment_days: int = 7,
     regime_df: pd.DataFrame | None = None,
     regime_series: pd.Series | None = None,
     start_equity: float = 100_000.0,
@@ -130,7 +132,7 @@ def run_portfolio_backtest(
 
     matrix = position_matrix(strategy, bars)
     if sentiment:
-        matrix = apply_sentiment_gate(matrix, sentiment)
+        matrix = apply_sentiment_gate(matrix, sentiment, sentiment_min, sentiment_days)
     desired = matrix.shift(1).fillna(0)  # Signal von gestern → heute handeln
 
     closes = pd.DataFrame({s: df["Close"] for s, df in bars.items()}).reindex(desired.index)
@@ -138,10 +140,12 @@ def run_portfolio_backtest(
 
     regime = regime_ok(regime_df, risk)
     if isinstance(regime, pd.Series):
-        regime = regime.astype(float).shift(1).reindex(desired.index).fillna(0.0) > 0
+        # ffill: an US-Feiertagen gilt für europäische Titel der letzte Stand
+        regime = (regime.astype(float).shift(1)
+                  .reindex(desired.index, method="ffill").fillna(0.0) > 0)
     if regime_series is not None:
         extra = (regime_series.astype(float).shift(1)
-                 .reindex(desired.index).ffill().fillna(1.0) > 0)
+                 .reindex(desired.index, method="ffill").fillna(1.0) > 0)
         regime = extra if isinstance(regime, bool) and regime else (
             regime & extra if isinstance(regime, pd.Series) else extra)
 

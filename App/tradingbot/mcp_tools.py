@@ -396,7 +396,7 @@ def news_sentiment(symbol: str, days: int = 30) -> dict:
     if not file.exists():
         return {"symbol": symbol, "headlines": [], "note": "kein News-Archiv für diesen Titel"}
     news = pd.read_csv(file)
-    news["published"] = pd.to_datetime(news["published"], utc=True)
+    news["published"] = pd.to_datetime(news["published"], utc=True, format="ISO8601")
     cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=int(days))
     news = news[news["published"] >= cutoff].sort_values("published", ascending=False)
     for backend, folder in SCORE_DIRS.items():

@@ -33,6 +33,14 @@ class Fill:
     commission: float
 
 
+class OrderPending(RuntimeError):
+    """Order liegt beim Broker, ist aber noch nicht ausgeführt (z.B. Börse zu).
+
+    Kein Fehler: die Order bleibt aktiv. Die Engine darf für das Symbol so
+    lange keine zweite Order senden (siehe Broker.open_order_symbols).
+    """
+
+
 class Broker(ABC):
     name: str = "?"
 
@@ -57,6 +65,10 @@ class Broker(ABC):
     @abstractmethod
     def positions(self) -> list[Position]:
         """Alle offenen Positionen."""
+
+    def open_order_symbols(self) -> set[str]:
+        """Symbole mit noch nicht ausgeführten Orders (Simulation: keine)."""
+        return set()
 
     @abstractmethod
     def market_order(self, symbol: str, quantity: float,

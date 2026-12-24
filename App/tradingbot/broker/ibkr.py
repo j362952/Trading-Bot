@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from .base import Broker, Fill, Position
+from .base import Broker, Fill, OrderPending, Position
 
 PAPER_PORTS = {7497, 4002}
 LIVE_PORTS = {7496, 4001}
@@ -42,6 +42,27 @@ EXCHANGE_MAP = {
     ".T": ("TSEJ", "JPY"),       # Tokio
 }
 
+# Rückweg: IBKR-Börse → Yahoo-Suffix (ib.positions() liefert nur "SAP",
+# der Bot kennt den Titel als "SAP.DE")
+SUFFIX_BY_EXCHANGE = {
+    **{exchange: suffix for suffix, (exchange, _) in EXCHANGE_MAP.items() if suffix},
+    "IBIS2": ".DE", "BVME.ETF": ".MI", "LSEETF": ".L",
+}
+# Nur eindeutige Währungen — EUR gibt es an mehreren Börsen
+SUFFIX_BY_CURRENCY = {"USD": "", "CHF": ".SW", "GBP": ".L", "CAD": ".TO", "JPY": ".T"}
+
+# Status, in denen eine Order noch beim Broker/an der Börse liegt
+WAITING_STATES = {"PendingSubmit", "ApiPending", "PreSubmitted", "Submitted"}
+
+
+def _to_yahoo(contract) -> str:
+    """IBKR-Contract → Yahoo-Symbol (Umkehrung von _to_contract)."""
+    exchanges = (getattr(contract, "primaryExchange", ""), getattr(contract, "exchange", ""))
+    suffix = next((SUFFIX_BY_EXCHANGE[e] for e in exchanges if e in SUFFIX_BY_EXCHANGE), None)
+    if suffix is None:
+        suffix = SUFFIX_BY_CURRENCY.get(getattr(contract, "currency", ""), "")
+    return contract.symbol.replace(" ", "-") + suffix
+
 
 def _to_contract(symbol: str):
     """Yahoo-Symbol → IBKR-Stock-Contract (best effort)."""
@@ -51,8 +72,10 @@ def _to_contract(symbol: str):
         EXCHANGE_MAP.items(), key=lambda kv: -len(kv[0])
     ):
         if suffix and symbol.endswith(suffix):
-            local = symbol[: -len(suffix)]
+            local = symbol[: -len(suffix)].replace("-", " ")
             return Stock(local, exchange, currency)
+    if "." in symbol:  # sonst würde z.B. "SAN.MC" als US-Aktie gesucht
+        raise ValueError(f"{symbol}: Börse für IBKR nicht hinterlegt (EXCHANGE_MAP)")
     return Stock(symbol.replace("-", " "), "SMART", "USD")  # BRK-B → "BRK B"
 
 
@@ -68,6 +91,7 @@ class IbkrBroker(Broker):
             )
         self.host, self.port, self.client_id = host, port, client_id
         self._ib = None
+        self._symbols: dict[int, str] = {}  # conId → Yahoo-Symbol
 
     # ------------------------------------------------------------ Verbindung
 
@@ -110,7 +134,9 @@ class IbkrBroker(Broker):
         for value in ib.accountSummary():
             if value.tag == tag:
                 return float(value.value)
-        return 0.0
+        # NICHT 0.0 liefern: Equity 0 sähe aus wie ein Totalverlust und
+        # würde den Kill-Switch auslösen
+        raise ConnectionError(f"IBKR liefert keinen Kontowert {tag}")
 
     def cash(self) -> float:
         return self._account_value("TotalCashValue")
@@ -121,9 +147,29 @@ class IbkrBroker(Broker):
     def positions(self) -> list[Position]:
         ib = self._require()
         return [
-            Position(p.contract.symbol, p.position, p.avgCost)
+            Position(self._yahoo_symbol(p.contract), p.position, p.avgCost)
             for p in ib.positions()
         ]
+
+    def _yahoo_symbol(self, contract) -> str:
+        """Yahoo-Symbol eines Contracts; fehlt die Börse (bei positions()
+        üblich) und ist die Währung mehrdeutig, bei IBKR nachfragen."""
+        con_id = getattr(contract, "conId", 0)
+        if con_id and con_id in self._symbols:
+            return self._symbols[con_id]
+        known = {getattr(contract, "primaryExchange", ""), getattr(contract, "exchange", "")}
+        if not known & set(SUFFIX_BY_EXCHANGE) and contract.currency not in SUFFIX_BY_CURRENCY:
+            try:
+                self._require().qualifyContracts(contract)
+            except Exception:
+                pass  # dann bleibt es beim Symbol ohne Suffix
+        symbol = _to_yahoo(contract)
+        if con_id:
+            self._symbols[con_id] = symbol
+        return symbol
+
+    def open_order_symbols(self) -> set[str]:
+        return {self._yahoo_symbol(t.contract) for t in self._require().openTrades()}
 
     # ------------------------------------------------------------ Orders
 
@@ -134,6 +180,9 @@ class IbkrBroker(Broker):
         ib = self._require()
         contract = _to_contract(symbol)
         ib.qualifyContracts(contract)
+        if not contract.conId:
+            raise ValueError(f"{symbol}: bei IBKR nicht eindeutig gefunden")
+        self._symbols[contract.conId] = symbol
 
         action = "BUY" if quantity > 0 else "SELL"
         trade = ib.placeOrder(contract, MarketOrder(action, abs(quantity)))
@@ -142,6 +191,10 @@ class IbkrBroker(Broker):
             ib.sleep(0.5)
             if trade.isDone():
                 break
+        if not trade.fills and trade.orderStatus.status in WAITING_STATES:
+            raise OrderPending(
+                f"Order für {symbol} liegt bei IBKR ({trade.orderStatus.status}), "
+                f"Ausführung folgt — vermutlich ist die Börse geschlossen")
         if not trade.fills:
             raise RuntimeError(f"Order für {symbol} nicht ausgeführt: {trade.orderStatus.status}")
 

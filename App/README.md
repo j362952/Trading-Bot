@@ -9,6 +9,10 @@ The trading and risk methodology is documented in [STRATEGIE.md](STRATEGIE.md)
 
 ## Getting started
 
+Requires [uv](https://docs.astral.sh/uv/) (Windows: `winget install --id=astral-sh.uv -e --source winget`),
+which installs Python and all packages on the first start. On Windows you can then
+double-click `start_bot_gui.bat`.
+
 ```bash
 cd App
 uv run bot_gui.py            # GUI with all four pages (recommended)
@@ -90,9 +94,31 @@ Gear icon → *Sentiment & Makro* → model `claude`, key under *API-Keys*
   so the gate stays armed instead of silently staying open
 - separate score cache (`data_cache/news_scores_claude/`); each headline is rated only once
 
-Which model is better is measured by `run_sentiment_eval.py` on hand-labeled
+Which model is better is measured by `run_sentiment_eval.py` on labeled
 headlines (accuracy, macro-F1, negative headlines caught, false blocks, token usage).
 Instructions and labeling rules: [evals/README.md](evals/README.md).
+
+## Robustness of the trading cycle
+
+What the engine does when something goes wrong (covered by `tests/test_engine.py`
+and `tests/test_ibkr.py`):
+
+- **Price source down:** no price means no signal. Positions are kept and the gap is
+  logged; stale prices never trigger a purchase.
+- **Order rejected or waiting:** one failing order does not abort the cycle. An order
+  waiting at IBKR (exchange closed) blocks a second order for the same stock.
+- **Kill switch:** locks the bot first, then sells. Anything that could not be sold is
+  retried in the next cycle.
+- **Splits:** detected by comparing the same day's close; stop level and simulated
+  quantity are adjusted instead of reading a 10:1 split as a 90% crash.
+- **Stock source changed:** positions the bot bought keep their stop, but are no longer
+  sold on strategy signals.
+- **Two starters:** GUI automation and `run_cycle.py` share a lock and never run in parallel.
+
+Known limitations: position sizes ignore exchange rates (a price in JPY or pence is
+treated like account currency); daily signals include today's candle if a cycle is
+started while the exchange is open; positions you bought by hand in the same IBKR
+account are managed by the bot if they belong to the selected stock source.
 
 ## GUI quick guide (one GUI, four pages; see GUI_KONZEPT.md)
 
@@ -129,6 +155,7 @@ IBKR integration via [ib_async](https://github.com/ib-api-reloaded/ib_async).
 
 | API | Key | Provides |
 |---|---|---|
+| Google News (RSS) | no | news fallback when Yahoo returns nothing |
 | Yahoo Finance | no | EOD + intraday prices, price batch, news, fundamentals fallback, corporate actions |
 | Financial Modeling Prep | yes (gear → API-Keys) | fundamentals backfill (deep history), earnings calendar, event calendar, intraday fallback |
 | Tiingo | yes (gear → API-Keys) | EOD price fallback, intraday IEX (US) |
