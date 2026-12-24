@@ -45,7 +45,7 @@ COLUMNS = ["id", "symbol", "published", "title", "label", "comment"]
 # ------------------------------------------------------------------ Export
 
 def export(args) -> None:
-    from tradingbot.data.news import NEWS_CACHE_DIR, load_news
+    from tradingbot.data.news import FETCH_STATS, NEWS_CACHE_DIR, load_news
 
     if args.universe and args.fetch:
         from tradingbot.data.universe import load_universe
@@ -57,6 +57,7 @@ def export(args) -> None:
                 load_news(s)
             except Exception as exc:
                 print(f"  {s}: {exc}")
+        print(f"Quellen: {dict(FETCH_STATS) or 'keine Meldungen erhalten'}")
 
     frames = []
     for file in sorted(NEWS_CACHE_DIR.glob("*.csv")):
@@ -196,7 +197,7 @@ def run(args) -> None:
     model = args.model or load_settings().get("claude_model") or None
     print(f"{len(data)} gelabelte Schlagzeilen · Verteilung: {dict(Counter(gold))}")
 
-    results = {}
+    results, errors = {}, {}
     for name in [b.strip() for b in args.backends.split(",") if b.strip()]:
         if name not in BACKENDS:
             raise SystemExit(f"Unbekanntes Backend {name!r} — erlaubt: {', '.join(BACKENDS)}")
@@ -208,7 +209,8 @@ def run(args) -> None:
             preds = fn(titles, symbols, usage) if name == "finbert" else \
                 fn(titles, symbols, usage, model=model)
         except Exception as exc:
-            print(f"  {name} übersprungen: {exc}")
+            errors[name] = f"{type(exc).__name__}: {exc}"
+            print(f"  {name} übersprungen: {errors[name]}")
             continue
         seconds = time.perf_counter() - t0
         labels = [p["label"] for p in preds]
@@ -221,11 +223,11 @@ def run(args) -> None:
               f"{seconds:.1f} s")
 
     if not results:
-        raise SystemExit("Kein Backend lief erfolgreich")
-    _write_reports(data, gold, results, args, model)
+        raise SystemExit(f"Kein Backend lief erfolgreich: {errors}")
+    _write_reports(data, gold, results, args, model, errors)
 
 
-def _write_reports(data, gold, results, args, model) -> None:
+def _write_reports(data, gold, results, args, model, errors=None) -> None:
     REPORTS_DIR.mkdir(exist_ok=True)
     stamp = date.today().isoformat()
     items = data[["id", "symbol", "title", "label"]].rename(columns={"label": "gold"}).copy()
@@ -239,7 +241,7 @@ def _write_reports(data, gold, results, args, model) -> None:
 
     names = list(results)
     lines = [f"# Sentiment-Evaluation {stamp}", "",
-             f"- Datensatz: `{Path(args.labels).name}`, {len(gold)} handgelabelte Schlagzeilen "
+             f"- Datensatz: `{Path(args.labels).name}`, {len(gold)} gelabelte Schlagzeilen "
              f"({', '.join(f'{k}: {v}' for k, v in Counter(gold).items())})",
              f"- Gate-Schwelle: Score < {args.threshold} = Einstieg blockiert",
              f"- Claude-Modell: `{model or 'Default'}`", "",
@@ -253,6 +255,9 @@ def _write_reports(data, gold, results, args, model) -> None:
         lines.append(f"| {name} | {m['accuracy']:.0%} | {m['macro_f1']:.2f} | "
                      f"{_pct(m['neg_caught'])} | {_pct(m['false_block'])} | "
                      f"{m['seconds']:.1f} s | {tok} |")
+    if errors:  # sichtbar machen, statt ein Modell still wegzulassen
+        lines += ["", "**Nicht gelaufen:**"]
+        lines += [f"- {name}: `{msg}`" for name, msg in errors.items()]
     if args.price_in or args.price_out:
         lines += ["", "Kosten (laut angegebenen Preisen je Mio. Tokens):"]
         for name in names:
@@ -299,7 +304,8 @@ def _write_reports(data, gold, results, args, model) -> None:
 
     lines += ["## Einordnung", "",
               "- Kleiner Datensatz → Unterschiede von wenigen Prozentpunkten sind nicht belastbar.",
-              "- Labels stammen von einer Person; ideal wäre ein zweiter Labeler (Übereinstimmung messen).",
+              "- Herkunft der Labels angeben: Wer hat gelabelt, wer korrigiert? Labels, die Claude "
+              "korrigiert hat, begünstigen Claude im Vergleich.",
               "- `claude` sieht den Firmenbezug, FinBERT nicht — das ist der reale Einsatzfall im Bot; "
               "`claude-plain` zeigt den reinen Modellvergleich.", "",
               f"Einzelurteile: `{items_file.name}`"]

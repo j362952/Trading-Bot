@@ -1,9 +1,9 @@
 """Broker-Schicht: Interface + Implementierungen (Paper-Simulation, IBKR)."""
 
-from .base import Broker, Fill, Position
+from .base import Broker, Fill, OrderPending, Position
 from .paper import PaperBroker
 
-__all__ = ["Broker", "Fill", "Position", "PaperBroker", "make_broker"]
+__all__ = ["Broker", "Fill", "OrderPending", "Position", "PaperBroker", "make_broker"]
 
 
 def make_broker(kind: str, **kwargs) -> Broker:

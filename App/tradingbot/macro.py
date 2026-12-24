@@ -46,6 +46,12 @@ def _try_load(symbol: str, start: str) -> pd.Series | None:
         return None
 
 
+def _vote(a: pd.Series, b: pd.Series) -> pd.Series:
+    """1.0 wo a > b, 0.0 sonst — NaN (= Enthaltung), solange einer der Werte
+    fehlt, z.B. in den ersten 200 Tagen eines SMA200."""
+    return (a > b).astype(float).where(a.notna() & b.notna())
+
+
 def risk_on_series(start: str = "2012-01-01",
                    index_sma: int = 200, vix_sma: int = 50,
                    vix_tolerance: float = 1.15, credit_sma: int = 100,
@@ -66,25 +72,25 @@ def risk_on_series(start: str = "2012-01-01",
 
     index = get("index")
     if index is not None:
-        votes.append(index > index.rolling(index_sma).mean())
+        votes.append(_vote(index, index.rolling(index_sma).mean()))
         # Realisierte Volatilität des Index — braucht keine Zusatzdaten
         rvol = index.pct_change(fill_method=None).rolling(rvol_n).std()
-        votes.append(rvol < rvol.rolling(rvol_sma).mean() * rvol_tol)
+        votes.append(_vote(rvol.rolling(rvol_sma).mean() * rvol_tol, rvol))
 
     vix = get("vix")
     if vix is not None:
-        votes.append(vix < vix.rolling(vix_sma).mean() * vix_tolerance)
+        votes.append(_vote(vix.rolling(vix_sma).mean() * vix_tolerance, vix))
 
     hy, ig = get("hy"), get("ig")
     if hy is not None and ig is not None:
         ratio = (hy / ig).dropna()
-        votes.append(ratio > ratio.rolling(credit_sma).mean())
+        votes.append(_vote(ratio, ratio.rolling(credit_sma).mean()))
 
     if not votes:
         return None
-    df = pd.concat(votes, axis=1).astype(float)
-    # Mehrheit der an diesem Tag verfügbaren Stimmen
-    return df.mean(axis=1, skipna=True) >= 0.5
+    df = pd.concat(votes, axis=1)
+    # Mehrheit der an diesem Tag verfügbaren Stimmen (keine Stimme = neutral)
+    return df.mean(axis=1, skipna=True).fillna(1.0) >= 0.5
 
 
 def current_status(start: str = "2024-01-01") -> dict:

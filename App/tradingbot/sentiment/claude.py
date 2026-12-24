@@ -13,7 +13,7 @@ Was Claude zusätzlich kann:
 
 Technik:
 - strukturierte Ausgabe über ein erzwungenes Tool (JSON-Schema statt
-  Freitext parsen), Batches à 25 Schlagzeilen, temperature 0
+  Freitext parsen), Batches à 25 Schlagzeilen
 - Schlagzeilen sind fremder Text → stehen in <headline>-Tags, das Modell
   ist angewiesen, sie nur als Daten zu behandeln (Prompt-Injection-Schutz)
 - Validierung: jede ID muss genau einmal zurückkommen, Labels aus der
@@ -108,8 +108,7 @@ def _request(client, model: str, batch: list[tuple[int, str]], subject: str | No
              usage: dict | None) -> dict[int, dict]:
     response = client.messages.create(
         model=model,
-        max_tokens=min(8000, 300 + 60 * len(batch)),
-        temperature=0,
+        max_tokens=min(8000, 300 + 120 * len(batch)),
         system=SYSTEM_PROMPT,
         tools=[TOOL],
         tool_choice={"type": "tool", "name": TOOL["name"]},

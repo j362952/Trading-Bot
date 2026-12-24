@@ -17,7 +17,7 @@ from tkinter import messagebox, ttk
 from .. import botdb
 from ..broker import make_broker
 from ..config import load_settings, save_settings
-from ..engine import TradingEngine
+from ..engine import TradingEngine, cycle_slot
 from .settings_dialog import SettingsDialog
 from .source_panel import SourcePanel, StrategyPanel
 from .widgets import EquityCanvas, make_tree
@@ -176,6 +176,7 @@ class TradeBotPage(ttk.Frame):
                 "dafür ist die Sperre absichtlich unbequem."):
             engine = TradingEngine(self.settings, self._make_broker(connect=False))
             engine.reset_kill_switch()
+            engine.close()
             self.refresh()
 
     def _reset_paper(self) -> None:
@@ -184,6 +185,10 @@ class TradeBotPage(ttk.Frame):
             broker = make_broker("paper",
                                  start_cash=float(self.settings.get("paper_start_cash", 100_000)))
             broker.reset()
+            conn = botdb.connect()
+            botdb.reset_account_state(conn)  # Peak/Stops gehören zum alten Konto
+            botdb.log_event(conn, "Paper-Konto zurückgesetzt", "warn")
+            conn.close()
             self.refresh()
 
     # ------------------------------------------------------------- Zyklus
@@ -208,6 +213,7 @@ class TradeBotPage(ttk.Frame):
         self.worker.start()
 
     def _cycle_worker(self) -> None:
+        broker = engine = None
         try:
             broker = self._make_broker()
             engine = TradingEngine(self.settings, broker,
@@ -217,6 +223,11 @@ class TradeBotPage(ttk.Frame):
         except Exception as exc:
             self.app.queue.put(("error", f"Zyklus fehlgeschlagen: {exc}"))
             self.app.queue.put(("tradebot_done", None))
+        finally:
+            if engine:
+                engine.close()
+            if broker:
+                broker.disconnect()  # sonst ist die Client-ID beim nächsten Zyklus belegt
 
     def on_cycle_done(self, payload) -> None:
         self.btn_cycle.config(state="normal")
@@ -253,19 +264,21 @@ class TradeBotPage(ttk.Frame):
                                  bg="#e8f5e9", activebackground="#c8e6c9")
 
     def _auto_loop(self) -> None:
-        interval = self.settings.get("interval", "1d")
-        minutes = {"1 hour": 60, "15 mins": 15, "5 mins": 5}.get(interval)
-        last_run_day = None
-        self.app.queue.put(("status", f"Auto-Modus aktiv (Intervall {interval})"))
-        while not self.auto_stop.wait(30):
-            now = datetime.now()
-            due = False
-            if minutes:
-                due = now.minute % minutes == 0 and now.second < 30
-            else:
-                run_at = self.settings.get("auto_run_time", "22:15")
-                due = now.strftime("%H:%M") >= run_at and last_run_day != now.date()
-            if due and not (self.worker and self.worker.is_alive()):
-                last_run_day = now.date()
+        self.app.queue.put(("status", "Auto-Modus aktiv "
+                                      f"(Intervall {self.settings.get('interval', '1d')})"))
+        conn = botdb.connect()
+        try:
+            while not self.auto_stop.wait(30):
+                slot = cycle_slot(datetime.now(), self.settings.get("interval", "1d"),
+                                  self.settings.get("auto_run_time", "22:15"))
+                # in der Bot-DB gemerkt: ein Neustart der GUI wiederholt den
+                # Tageszyklus nicht, und run_cycle.py teilt sich die Marke
+                if slot is None or botdb.get_meta(conn, "last_cycle_slot") == slot:
+                    continue
+                if self.worker and self.worker.is_alive():
+                    continue
+                botdb.set_meta(conn, "last_cycle_slot", slot)
                 self.app.queue.put(("status", "Auto-Zyklus startet …"))
                 self._cycle_worker()
+        finally:
+            conn.close()

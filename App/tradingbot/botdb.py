@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
 
@@ -116,4 +116,42 @@ def get_meta(conn, key: str, default: str | None = None) -> str | None:
 
 def set_meta(conn, key: str, value: str) -> None:
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, value))
+    conn.commit()
+
+
+# ------------------------------------------------------------- Zyklus-Sperre
+
+LOCK_MAX_AGE = timedelta(minutes=60)  # danach gilt eine Sperre als verwaist
+
+
+def acquire_cycle_lock(conn) -> bool:
+    """Nur EIN Zyklus gleichzeitig (GUI-Automatik, GUI-Knopf und Aufgaben-
+    planung arbeiten auf demselben Konto). False = ein anderer läuft gerade."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'cycle_lock'").fetchone()
+        if row and row[0]:
+            if datetime.now() - datetime.fromisoformat(row[0]) < LOCK_MAX_AGE:
+                conn.rollback()
+                return False
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('cycle_lock', ?)", (_now(),))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def release_cycle_lock(conn) -> None:
+    set_meta(conn, "cycle_lock", "")
+
+
+def reset_account_state(conn) -> None:
+    """Nach dem Zurücksetzen des Paper-Kontos: Peak, Kill-Switch, Stops,
+    Eigentümer und Abkühlphasen gehören zum alten Konto. Orders, Events und
+    Equity-Verlauf bleiben als Protokoll erhalten."""
+    conn.execute("DELETE FROM stops")
+    conn.execute("DELETE FROM meta WHERE key IN ('peak_equity', 'peak_broker', 'killed', "
+                 "'kill_pending') OR key GLOB 'owner_*' OR key GLOB 'cooldown_*' "
+                 "OR key GLOB 'ref_*'")
     conn.commit()

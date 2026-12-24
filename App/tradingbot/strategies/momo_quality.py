@@ -133,24 +133,24 @@ class VolAdjMomentumQuality:
         n_periods = len(dates) // self.rebalance_days + 1
         ranks = np.full((n_periods, len(symbols)), 0.5)
         col = {s: j for j, s in enumerate(symbols)}
+        # Kennzahl je Quartal einmal vorrechnen (TTM = letzte 4 Quartale), dann
+        # je Stichtag nur noch das jüngste BEKANNTE Quartal nachschlagen
+        asof = pd.DatetimeIndex([dates[min(p * self.rebalance_days, len(dates) - 1)]
+                                 for p in range(n_periods)])
+        limits = (asof - pd.Timedelta(days=self.reporting_lag)).to_numpy()
+        scores = np.full(ranks.shape, np.nan)
+        for symbol, grp in q.sort_values("fiscal_date", kind="stable").groupby("symbol"):
+            ttm = (grp[["net_income", "revenue", "operating_income"]].astype(float)
+                   .rolling(4, min_periods=1).sum().fillna(0.0))
+            equity = grp["total_equity"].astype(float)
+            roe = (ttm["net_income"] / equity).where(equity > 0)
+            margin = (ttm["operating_income"] / ttm["revenue"]).where(ttm["revenue"] > 0)
+            value = pd.concat([roe, margin], axis=1).mean(axis=1).to_numpy()
+            pos = np.searchsorted(grp["fiscal_date"].to_numpy(), limits, side="right") - 1
+            known = pos >= 0
+            scores[known, col[symbol]] = value[pos[known]]
         for p in range(n_periods):
-            asof = dates[min(p * self.rebalance_days, len(dates) - 1)]
-            known = q[q["fiscal_date"] <= asof - pd.Timedelta(days=self.reporting_lag)]
-            if known.empty:
-                continue
-            scores = {}
-            for symbol, grp in known.groupby("symbol"):
-                grp = grp.sort_values("fiscal_date").tail(4)  # TTM
-                ni, rev = grp["net_income"].sum(), grp["revenue"].sum()
-                oi = grp["operating_income"].sum()
-                eq = grp["total_equity"].iloc[-1]
-                roe = ni / eq if eq and eq > 0 else np.nan
-                margin = oi / rev if rev and rev > 0 else np.nan
-                parts = [x for x in (roe, margin) if not np.isnan(x)]
-                if parts:
-                    scores[symbol] = float(np.mean(parts))
-            if len(scores) >= 3:  # unter 3 Titeln ist ein Rang sinnlos
-                s = pd.Series(scores).rank(pct=True)
-                for symbol, r in s.items():
-                    ranks[p, col[symbol]] = r
+            row = pd.Series(scores[p]).dropna()
+            if len(row) >= 3:  # unter 3 Titeln ist ein Rang sinnlos
+                ranks[p, row.index] = row.rank(pct=True)
         return ranks

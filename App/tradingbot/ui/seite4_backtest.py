@@ -232,6 +232,8 @@ class BacktestPage(ttk.Frame):
             for key, strat, _budget in resolve_strategies(s):
                 say(f"Backtest {strat.name} (Start {capital:,.0f}) …")
                 r = run_portfolio_backtest(bars, strat, risk=risk, sentiment=sentiment,
+                                           sentiment_min=float(s.get("sentiment_min", -0.2)),
+                                           sentiment_days=int(s.get("sentiment_days", 7)),
                                            regime_df=regime_df, regime_series=macro_series,
                                            start_equity=capital)
                 m = r.metrics()

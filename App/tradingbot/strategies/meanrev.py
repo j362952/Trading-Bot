@@ -22,7 +22,8 @@ def rsi(close: pd.Series, n: int) -> pd.Series:
     gain = delta.clip(lower=0).ewm(alpha=1 / n, min_periods=n).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1 / n, min_periods=n).mean()
     rs = gain / loss.replace(0, np.nan)
-    return 100 - 100 / (1 + rs)
+    # keine Verluste im Fenster → RSI 100 (nicht NaN, sonst greift kein Ausstieg)
+    return (100 - 100 / (1 + rs)).mask((loss == 0) & (gain > 0), 100.0)
 
 
 @dataclass

@@ -14,7 +14,7 @@ everything runs as before):
 |---|---|---|
 | **MCP server** | Read-only MCP server with 7 tools that makes the data hub, news archive, strategy ranking and bot log queryable from Claude Desktop or Claude Code ("Why did the strategy pick these stocks this month?") | [App/README.md → MCP server](App/README.md#1-mcp-server-ask-claude-about-the-bot) · [`mcp_server.py`](App/mcp_server.py) · [`mcp_tools.py`](App/tradingbot/mcp_tools.py) |
 | **Claude as sentiment model** | Drop-in alternative to FinBERT for the news gate: company-aware ratings with a reason per headline, structured output via forced tool use, prompt-injection safeguards, automatic fallback to FinBERT | [App/README.md → Sentiment](App/README.md#2-claude-as-sentiment-model-alternative-to-finbert) · [`sentiment/claude.py`](App/tradingbot/sentiment/claude.py) |
-| **Evaluation** | Harness comparing FinBERT and Claude on hand-labeled headlines (accuracy, macro-F1, missed negatives, false blocks, Cohen's κ, token cost) | [App/evals/README.md](App/evals/README.md) · [`run_sentiment_eval.py`](App/run_sentiment_eval.py) |
+| **Evaluation** | Harness comparing FinBERT and Claude on labeled headlines (accuracy, macro-F1, missed negatives, false blocks, Cohen's κ, token cost) | [App/evals/README.md](App/evals/README.md) · [`run_sentiment_eval.py`](App/run_sentiment_eval.py) |
 
 Unit tests for all three live in [`App/tests/`](App/tests).
 

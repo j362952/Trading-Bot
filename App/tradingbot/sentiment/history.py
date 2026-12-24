@@ -67,7 +67,10 @@ def current_sentiment(symbol: str, days: int = 7,
     daily = daily_sentiment(symbol, backend=backend)
     if daily.empty:
         return None
-    cutoff = pd.Timestamp.today().normalize() - pd.Timedelta(days=days)
+    # exakt `days` Kalendertage inkl. heute — wie das Backtest-Gate; UTC,
+    # weil auch die Tages-Serie in UTC geführt wird
+    today = pd.Timestamp.now(tz="UTC").tz_localize(None).normalize()
+    cutoff = today - pd.Timedelta(days=days - 1)
     window = daily[daily.index >= cutoff]
     return float(window.mean()) if len(window) else None
 
@@ -133,7 +136,7 @@ def _scored_headlines(symbol: str, refresh: bool, backend: str = "finbert") -> p
     archive = pd.read_csv(archive_file)
     if archive.empty:
         return pd.DataFrame()
-    archive["published"] = pd.to_datetime(archive["published"], utc=True)
+    archive["published"] = pd.to_datetime(archive["published"], utc=True, format="ISO8601")
 
     cache_file = SCORE_CACHE_DIRS[backend] / f"{symbol}.csv"
     cached = pd.DataFrame(columns=["title", "sentiment"])

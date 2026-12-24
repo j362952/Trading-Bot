@@ -16,7 +16,7 @@ hinaus. Provider-Kette (alle optional, beste zuerst):
 3. Tiingo IEX — kostenloser Key (TIINGO_API_KEY / Einstellungen)
 4. FMP        — kostenloser Key (FMP_API_KEY / Einstellungen)
 
-Alle liefern OHLCV mit tz-freiem Zeitindex.
+Alle liefern OHLCV mit Zeitindex in UTC (ohne Zeitzonen-Angabe).
 """
 
 from __future__ import annotations
@@ -72,13 +72,25 @@ def load_intraday(symbol: str, interval: str, broker=None) -> pd.DataFrame:
         except Exception:
             pass
 
-    merged = pd.concat([f for f in frames if f is not None and not f.empty])
-    if merged.empty:
+    frames = [_utc_naive(f) for f in frames if f is not None and not f.empty]
+    if not frames:
         raise ValueError(f"Keine Intraday-Daten für {symbol} ({interval}) — "
                          f"Quellen nicht erreichbar oder Symbol nicht abgedeckt")
+    merged = pd.concat(frames)
     merged = merged[~merged.index.duplicated(keep="last")].sort_index()
     _write_cache(symbol, yf_int, merged)
     return merged
+
+
+def _utc_naive(df: pd.DataFrame) -> pd.DataFrame:
+    """Einheitlicher Zeitindex: UTC ohne Zeitzone. Die Quellen liefern
+    Börsenzeit, UTC oder gar keine Zone — ungeprüft gemischt lägen Kerzen
+    um Stunden versetzt oder pd.concat bräche ab."""
+    df = df.copy()
+    df.index = pd.to_datetime(df.index)
+    if df.index.tz is not None:
+        df.index = df.index.tz_convert("UTC").tz_localize(None)
+    return df
 
 
 # ------------------------------------------------------------------ Cache
@@ -111,8 +123,7 @@ def _fetch_yahoo(symbol: str, yf_interval: str, period: str) -> pd.DataFrame:
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df[["Open", "High", "Low", "Close", "Volume"]]
-    df.index = pd.to_datetime(df.index).tz_localize(None)
-    return df
+    return _utc_naive(df)
 
 
 def _fetch_tiingo(symbol: str, freq: str) -> pd.DataFrame:
@@ -132,7 +143,7 @@ def _fetch_tiingo(symbol: str, freq: str) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
-    df["date"] = pd.to_datetime(df["date"]).dt.tz_localize(None)
+    df["date"] = pd.to_datetime(df["date"], utc=True).dt.tz_localize(None)
     df = df.set_index("date")[["open", "high", "low", "close", "volume"]]
     df.columns = ["Open", "High", "Low", "Close", "Volume"]
     return df.sort_index()
@@ -149,7 +160,9 @@ def _fetch_fmp(symbol: str, path: str) -> pd.DataFrame:
     if not isinstance(rows, list) or not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
-    df["date"] = pd.to_datetime(df["date"])
+    # FMP liefert New Yorker Zeit ohne Zonenangabe
+    df["date"] = (pd.to_datetime(df["date"]).dt.tz_localize("America/New_York")
+                  .dt.tz_convert("UTC").dt.tz_localize(None))
     df = df.set_index("date")[["open", "high", "low", "close", "volume"]]
     df.columns = ["Open", "High", "Low", "Close", "Volume"]
     return df.sort_index()

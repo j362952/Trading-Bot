@@ -11,9 +11,10 @@ Zum Zurücksetzen: reset() aufrufen (GUI-Knopf) oder die JSON-Datei löschen.
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime
 
-from ..config import DATA_CACHE_DIR
+from ..config import DATA_CACHE_DIR, write_text_atomic
 from .base import Broker, Fill, Position
 
 STATE_FILE = DATA_CACHE_DIR / "paper_account.json"
@@ -40,8 +41,7 @@ class PaperBroker(Broker):
         return {"cash": self.start_cash, "positions": {}, "history": []}
 
     def _save(self) -> None:
-        DATA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        STATE_FILE.write_text(json.dumps(self._state, indent=2), encoding="utf-8")
+        write_text_atomic(STATE_FILE, json.dumps(self._state, indent=2))
 
     def reset(self, start_cash: float | None = None) -> None:
         self._state = {"cash": start_cash or self.start_cash, "positions": {}, "history": []}
@@ -70,14 +70,34 @@ class PaperBroker(Broker):
 
     def mark_price(self, symbol: str, price: float) -> None:
         """Aktuellen Kurs für die Equity-Bewertung hinterlegen."""
-        if symbol in self._state["positions"]:
+        if symbol in self._state["positions"] and math.isfinite(price) and price > 0:
             self._state["positions"][symbol]["last_price"] = price
             self._save()
 
+    def last_price(self, symbol: str) -> float | None:
+        """Zuletzt bekannter Kurs einer Position (Notnagel, wenn Daten fehlen)."""
+        p = self._state["positions"].get(symbol)
+        return float(p.get("last_price", p["avg_price"])) if p else None
+
+    def apply_split(self, symbol: str, ratio: float) -> None:
+        """Aktiensplit nachvollziehen: Kurse × ratio, Stückzahl ÷ ratio
+        (10:1-Split → ratio 0,1). Der Positionswert bleibt gleich."""
+        p = self._state["positions"].get(symbol)
+        if not p or not math.isfinite(ratio) or ratio <= 0:
+            return
+        p["quantity"] = float(round(p["quantity"] / ratio))
+        for key in ("avg_price", "last_price"):
+            if key in p:
+                p[key] *= ratio
+        self._save()
+
     def market_order(self, symbol: str, quantity: float,
                      price_hint: float | None = None) -> Fill:
-        if not price_hint or price_hint <= 0:
+        if not price_hint or not math.isfinite(price_hint) or price_hint <= 0:
             raise ValueError(f"PaperBroker braucht einen Kurs (price_hint) für {symbol}")
+        held = self._state["positions"].get(symbol, {}).get("quantity", 0.0)
+        if quantity < 0 and -quantity > held + 1e-9:
+            raise ValueError(f"Verkauf von {-quantity:g} × {symbol}, aber nur {held:g} im Bestand")
         # Slippage: Käufe etwas teurer, Verkäufe etwas billiger
         direction = 1 if quantity > 0 else -1
         price = price_hint * (1 + direction * self.slippage_bps / 10_000)

@@ -334,7 +334,7 @@ def update_earnings(conn, symbols: list[str], days_ahead: int = 90,
         today = pd.Timestamp.today().date()
         data = fmp_get("earnings-calendar", "earning_calendar",
                        {"from": today.isoformat(),
-                        "to": (today + pd.Timedelta(days=days_ahead)).date().isoformat()},
+                        "to": (today + pd.Timedelta(days=days_ahead)).isoformat()},
                        key)
         wanted = set(symbols) if symbols else None
         rows = []
@@ -370,7 +370,7 @@ def update_events(conn, days_ahead: int = 30, progress: ProgressFn | None = None
         today = pd.Timestamp.today().date()
         data = fmp_get("economic-calendar", "economic_calendar",
                        {"from": today.isoformat(),
-                        "to": (today + pd.Timedelta(days=days_ahead)).date().isoformat()},
+                        "to": (today + pd.Timedelta(days=days_ahead)).isoformat()},
                        key)
         rows = [{"date": str(e.get("date", ""))[:10], "country": e.get("country"),
                  "event": e.get("event", "?"), "impact": e.get("impact")}
