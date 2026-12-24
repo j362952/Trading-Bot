@@ -9,6 +9,10 @@ The trading and risk methodology is documented in [STRATEGIE.md](STRATEGIE.md)
 
 ## Getting started
 
+Requires [uv](https://docs.astral.sh/uv/) (Windows: `winget install --id=astral-sh.uv -e`),
+which installs Python and all packages on the first start. On Windows you can then
+double-click `start_bot_gui.bat`.
+
 ```bash
 cd App
 uv run bot_gui.py            # GUI with all four pages (recommended)
