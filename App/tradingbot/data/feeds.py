@@ -16,6 +16,7 @@ Quellen:
 
 from __future__ import annotations
 
+import time
 from typing import Callable
 
 import pandas as pd
@@ -211,16 +212,25 @@ def _fred_api(series: str, key: str) -> pd.Series:
     return df.set_index(pd.to_datetime(df["date"]))["value"].dropna()
 
 
+# fredgraph blockt oft alle Reihen gleichzeitig: nach einem Verbindungsfehler
+# gleich die Ersatzquellen nehmen, statt für jede Reihe erneut Minuten zu warten
+FRED_CSV_PAUSE = 30 * 60  # Sekunden
+_fred_csv_blocked_until = 0.0
+
+
 def _fred_csv(series: str) -> pd.Series:
     """fredgraph.csv (Website-Endpunkt) — mit Timeout/Wiederholungen;
     wird von FRED zunehmend per Bot-Schutz gedrosselt."""
+    global _fred_csv_blocked_until
     from io import StringIO
 
+    if time.monotonic() < _fred_csv_blocked_until:
+        raise RuntimeError("nicht erreichbar, bis zum nächsten Versuch übersprungen")
     last_exc: Exception = RuntimeError("kein Versuch")
     for attempt in range(2):
         try:
             resp = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
-                                params={"id": series}, timeout=90,
+                                params={"id": series}, timeout=30,
                                 headers={"User-Agent": "Mozilla/5.0",
                                          "Accept": "text/csv,*/*"})
             resp.raise_for_status()
@@ -230,6 +240,8 @@ def _fred_csv(series: str) -> pd.Series:
             return df.set_index(pd.to_datetime(df["date"]))["value"]
         except Exception as exc:
             last_exc = exc
+    if isinstance(last_exc, (requests.ConnectionError, requests.Timeout)):
+        _fred_csv_blocked_until = time.monotonic() + FRED_CSV_PAUSE
     raise last_exc
 
 

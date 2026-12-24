@@ -156,5 +156,28 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(os.environ["TIINGO_API_KEY"], "vom-nutzer")
 
 
+class FredBlockedTest(unittest.TestCase):
+    def setUp(self):
+        for p in (mock.patch.object(feeds, "_fred_csv_blocked_until", 0.0),):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_blocked_fred_is_asked_only_for_the_first_series(self):
+        error = feeds.requests.ConnectionError("blockiert")
+        with mock.patch.object(feeds.requests, "get", side_effect=error) as get:
+            for name in ("FEDFUNDS", "DGS2", "T10Y2Y"):
+                with self.assertRaises(Exception):
+                    feeds._fred_csv(name)
+        self.assertEqual(get.call_count, 2)  # zwei Versuche, danach Pause
+
+    def test_missing_series_does_not_block_the_others(self):
+        error = feeds.requests.HTTPError("404")
+        with mock.patch.object(feeds.requests, "get", side_effect=error) as get:
+            for name in ("GIBTS_NICHT", "DGS2"):
+                with self.assertRaises(Exception):
+                    feeds._fred_csv(name)
+        self.assertEqual(get.call_count, 4)
+
+
 if __name__ == "__main__":
     unittest.main()
